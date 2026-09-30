@@ -391,6 +391,10 @@ def _get_defaults():
             "reload_timer_seconds": 5,  # seconds
         },
 
+        # Traditional HUD (Heads-Up Display) settings
+        "hud": {
+            "enabled": True,            # Master switch to enable or disable traditional Caster HUD
+        },
         "formats": {
             "_default": {
                 "text_format": [5, 0],
