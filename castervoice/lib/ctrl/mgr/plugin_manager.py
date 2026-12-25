@@ -393,8 +393,7 @@ class PluginManager(object):
 
         try:
             if getattr(plugin, "replaces_hud", False):
-                from castervoice.asynch import hud_support
-                hud_support.stop_hud()
+                self._stop_native_hud()
 
             plugin.start()
             self._activate_plugin_rules(name, refresh_activator=True)
@@ -403,6 +402,24 @@ class PluginManager(object):
         except Exception as ex:
             _logger.exception("Error starting plugin '%s':", name)
             return False, "Error starting plugin '{}': {}".format(name, ex)
+
+    def _stop_native_hud(self):
+        """Stops the default native HUD via hud_support.stop_hud if present, else XML-RPC kill."""
+        try:
+            from castervoice.asynch import hud_support
+            stop_fn = getattr(hud_support, "stop_hud", None)
+            if callable(stop_fn):
+                stop_fn()
+                return
+        except Exception:
+            pass
+        try:
+            if self._nexus is not None and getattr(self._nexus, "comm", None) is not None:
+                hud = self._nexus.comm.get_com("hud")
+                if hud is not None:
+                    hud.kill()
+        except Exception:
+            pass
 
     def unload_plugin(self, name):
         """Stops and unloads a single plugin dynamically."""

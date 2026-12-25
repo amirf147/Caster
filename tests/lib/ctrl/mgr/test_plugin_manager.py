@@ -183,23 +183,24 @@ class TestPluginManager(unittest.TestCase):
 
     def test_replaces_hud_plugin_load_stops_current_hud(self):
         """Verifies loading a HUD replacement plugin stops the running HUD first."""
-        from unittest.mock import patch
         class HudPlugin(PluginBase):
             name = "custom_hud"
             replaces_hud = True
 
         plugin = HudPlugin()
         self.manager._plugins["custom_hud"] = plugin
-        with patch("castervoice.asynch.hud_support.stop_hud") as mock_stop:
-            with patch.object(self.manager, "_default_plugin_directories", return_value=["/fake/dir"]):
-                # Trigger dynamic load flow
-                with patch.object(self.manager, "_load_plugin_file"):
-                    with patch("os.path.isfile", return_value=True):
-                        with patch("os.path.isdir", return_value=True):
-                            success, msg = self.manager.load_plugin("custom_hud")
-                            self.assertTrue(success)
-                            mock_stop.assert_called_once()
-                            self.assertTrue(plugin.is_running)
+        mock_hud = MagicMock()
+        self.mock_nexus.comm.get_com.return_value = mock_hud
+        with patch.object(self.manager, "_default_plugin_directories", return_value=["/fake/dir"]):
+            # Trigger dynamic load flow
+            with patch.object(self.manager, "_load_plugin_file"):
+                with patch("os.path.isfile", return_value=True):
+                    with patch("os.path.isdir", return_value=True):
+                        success, msg = self.manager.load_plugin("custom_hud")
+                        self.assertTrue(success)
+                        self.mock_nexus.comm.get_com.assert_called_with("hud")
+                        mock_hud.kill.assert_called_once()
+                        self.assertTrue(plugin.is_running)
 
     def test_replaces_hud_plugin_unload_does_not_auto_restore_standard_hud(self):
         """Verifies unloading a HUD replacement plugin does not automatically pop up standard HUD."""
