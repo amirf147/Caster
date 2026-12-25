@@ -104,22 +104,69 @@ class TestPluginManager(unittest.TestCase):
         self.manager._load_plugin_file("broken", "C:/path/does/not/exist/plugin.py", {})
         self.assertIsNone(self.manager.get_plugin("broken"))
 
-    def test_plugin_rules_registration(self):
-        """Verifies companion rules returned by get_rules() are registered with GrammarManager."""
+    def test_plugin_rules_registration_and_lifecycle(self):
+        """Verifies PluginManager registers, activates, refreshes activator, and deactivates companion rules."""
+        from castervoice.lib.ctrl.mgr.rule_details import RuleDetails
+
         class DummyVoiceRule:
             pass
 
+        details = RuleDetails(name="dummy companion", watch_exclusion=True)
+
         class RuleProvidingPlugin(PluginBase):
             name = "rule_provider"
-            def get_rules(self):
-                return [DummyVoiceRule]
 
-        self.manager._nexus._grammar_manager = MagicMock()
+            def get_rules(self):
+                return [(DummyVoiceRule, details)]
+
+        mock_gm = MagicMock()
+        mock_gm.is_rule_allowed.return_value = True
+        mock_gm.enable_rule.return_value = True
+        self.manager._nexus._grammar_manager = mock_gm
+
         provider = RuleProvidingPlugin()
         provider.initialize(self.manager._nexus, {})
-        for r in provider.get_rules():
-            self.manager._nexus._grammar_manager.add_rule(r)
-        self.manager._nexus._grammar_manager.add_rule.assert_called_once_with(DummyVoiceRule)
+        self.manager._plugins["rule_provider"] = provider
+        registered = self.manager._register_plugin_rules("rule_provider", provider)
+
+        self.assertEqual(registered, ["DummyVoiceRule"])
+        mock_gm.register_rule.assert_called_once_with(DummyVoiceRule, details)
+
+        # Startup activates companion rules and refreshes GrammarActivatorRule once
+        self.manager.start_plugins()
+        mock_gm.enable_rule.assert_called_with("DummyVoiceRule", True, persist=False)
+        mock_gm.refresh_activation_grammars.assert_called_once()
+
+        # Unload deactivates companion rules cleanly
+        mock_gm.enable_rule.reset_mock()
+        success, _ = self.manager.unload_plugin("rule_provider")
+        self.assertTrue(success)
+        mock_gm.enable_rule.assert_called_with("DummyVoiceRule", False, persist=False)
+        self.assertNotIn("rule_provider", self.manager._plugin_rules)
+
+    def test_plugin_rules_respect_blacklist(self):
+        """Verifies companion rules blacklisted in RulesConfig are not activated."""
+        from castervoice.lib.ctrl.mgr.rule_details import RuleDetails
+
+        class BlockedRule:
+            pass
+
+        class BlockedPlugin(PluginBase):
+            name = "blocked_plug"
+
+            def get_rules(self):
+                return [(BlockedRule, RuleDetails(name="blocked", watch_exclusion=True))]
+
+        mock_gm = MagicMock()
+        mock_gm.is_rule_allowed.return_value = False
+        self.manager._nexus._grammar_manager = mock_gm
+
+        plug = BlockedPlugin()
+        self.manager._plugins["blocked_plug"] = plug
+        self.manager._register_plugin_rules("blocked_plug", plug)
+        self.manager.start_plugins()
+
+        mock_gm.enable_rule.assert_not_called()
 
     def test_dynamic_load_and_unload_plugin(self):
         """Verifies PluginManager dynamically loads, starts, stops, and unloads plugins."""
@@ -222,6 +269,38 @@ class TestPluginManager(unittest.TestCase):
             # Verify no hardcoded names are present
             self.assertNotIn("taskbar_hud", choices)
             self.assertNotIn("adce", choices)
+
+    def test_get_plugin_choices_skips_non_plugin_helper_dirs(self):
+        """Verifies helper directories without metadata.toml or plugin.py (e.g. 'common') are skipped."""
+        import shutil
+        import tempfile
+        from castervoice.lib.ctrl.mgr import plugin_support
+
+        temp_dir = Path(tempfile.mkdtemp())
+        try:
+            common_dir = temp_dir / "common"
+            common_dir.mkdir()
+            (common_dir / "__init__.py").write_text("", encoding="utf-8")
+            (common_dir / "paths.py").write_text("", encoding="utf-8")
+
+            real_plug = temp_dir / "real_plugin"
+            real_plug.mkdir()
+            (real_plug / "plugin.py").write_text("", encoding="utf-8")
+
+            with patch.object(plugin_support, "get_plugin_manager") as mock_get_pm, \
+                 patch.object(plugin_support, "get_builtin_plugins_dir", return_value=Path("/nonexistent")), \
+                 patch.object(plugin_support, "get_user_plugins_dir", return_value=temp_dir), \
+                 patch.object(plugin_support, "load_settings_toml", return_value={}):
+                mock_pm = MagicMock()
+                mock_pm.get_loaded_plugins.return_value = []
+                mock_get_pm.return_value = mock_pm
+
+                choices = plugin_support.get_plugin_choices()
+                self.assertIn("real_plugin", choices)
+                self.assertIn("real plugin", choices)
+                self.assertNotIn("common", choices)
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

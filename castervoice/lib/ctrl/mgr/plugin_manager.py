@@ -26,6 +26,7 @@ class PluginManager(object):
         self._nexus = nexus
         self._settings = settings_dict or {}
         self._plugins = {}  # name -> PluginBase instance
+        self._plugin_rules = {}  # name -> list of registered rule class names
         self._enabled_names = set()
 
     def set_nexus(self, nexus):
@@ -227,20 +228,7 @@ class PluginManager(object):
 
             plugin_instance.initialize(self._nexus, cfg)
             self._plugins[plugin_name] = plugin_instance
-
-            # Register companion rules with GrammarManager if supported
-            if self._nexus and hasattr(self._nexus, "_grammar_manager") and self._nexus._grammar_manager:
-                try:
-                    rules = plugin_instance.get_rules() if hasattr(plugin_instance, "get_rules") else []
-                    if rules:
-                        from castervoice.lib.ctrl.mgr.rule_details import RuleDetails
-                        for rule_item in rules:
-                            if inspect.isclass(rule_item):
-                                self._nexus._grammar_manager.register_rule(rule_item, RuleDetails(name=rule_item.__name__))
-                            elif isinstance(rule_item, tuple) and len(rule_item) >= 2:
-                                self._nexus._grammar_manager.register_rule(rule_item[0], rule_item[1])
-                except Exception as r_err:
-                    _logger.warning("Failed to register rules for plugin '%s': %s", plugin_name, r_err)
+            self._register_plugin_rules(plugin_name, plugin_instance)
 
             _logger.info("Plugin '%s' loaded and initialized successfully.", plugin_name)
 
@@ -248,21 +236,122 @@ class PluginManager(object):
             printer.out("Caster PluginManager: Failed to load plugin '{}': {}".format(plugin_name, ex))
             _logger.exception("Error loading plugin '%s':", plugin_name)
 
+    def _get_grammar_manager(self):
+        """Returns the active GrammarManager from Nexus if available."""
+        if self._nexus and hasattr(self._nexus, "_grammar_manager"):
+            return self._nexus._grammar_manager
+        return None
+
+    def _register_plugin_rules(self, plugin_name, plugin_instance):
+        """Registers companion voice rules returned by plugin.get_rules() with GrammarManager."""
+        gm = self._get_grammar_manager()
+        if not gm:
+            return []
+
+        registered = []
+        try:
+            rules = plugin_instance.get_rules() if hasattr(plugin_instance, "get_rules") else []
+            if rules:
+                from castervoice.lib.ctrl.mgr.rule_details import RuleDetails
+                for rule_item in rules:
+                    if inspect.isclass(rule_item):
+                        rule_cls = rule_item
+                        details = RuleDetails(name=rule_item.__name__, watch_exclusion=True)
+                    elif isinstance(rule_item, tuple) and len(rule_item) >= 2:
+                        rule_cls = rule_item[0]
+                        details = rule_item[1]
+                    else:
+                        continue
+                    gm.register_rule(rule_cls, details)
+                    rcn = rule_cls.__name__
+                    if rcn not in registered:
+                        registered.append(rcn)
+        except Exception as r_err:
+            _logger.warning("Failed to register rules for plugin '%s': %s", plugin_name, r_err)
+
+        self._plugin_rules[plugin_name] = registered
+        return registered
+
+    def _activate_plugin_rules(self, plugin_name, refresh_activator=True):
+        """Enables registered companion voice rules for an active plugin."""
+        rule_names = self._plugin_rules.get(plugin_name, [])
+        if not rule_names:
+            return False
+
+        gm = self._get_grammar_manager()
+        if not gm:
+            return False
+
+        activated_any = False
+        for rcn in rule_names:
+            try:
+                if hasattr(gm, "is_rule_allowed") and not gm.is_rule_allowed(rcn):
+                    _logger.info("Companion rule '%s' for plugin '%s' is not whitelisted; skipping.", rcn, plugin_name)
+                    continue
+                if hasattr(gm, "enable_rule"):
+                    if gm.enable_rule(rcn, True, persist=False):
+                        activated_any = True
+                elif hasattr(gm, "_delegate_enable_rule"):
+                    gm._delegate_enable_rule(rcn, True)
+                    activated_any = True
+            except Exception as ex:
+                _logger.warning("Failed to activate companion rule '%s' for plugin '%s': %s", rcn, plugin_name, ex)
+
+        if refresh_activator and hasattr(gm, "refresh_activation_grammars"):
+            try:
+                gm.refresh_activation_grammars()
+            except Exception as ex:
+                _logger.warning("Failed to refresh activation grammars after starting '%s': %s", plugin_name, ex)
+
+        return activated_any
+
+    def _deactivate_plugin_rules(self, plugin_name):
+        """Disables registered companion voice rules for a stopping plugin."""
+        rule_names = self._plugin_rules.get(plugin_name, [])
+        if not rule_names:
+            return
+
+        gm = self._get_grammar_manager()
+        if not gm:
+            return
+
+        for rcn in rule_names:
+            try:
+                if hasattr(gm, "enable_rule"):
+                    gm.enable_rule(rcn, False, persist=False)
+                elif hasattr(gm, "_delegate_enable_rule"):
+                    gm._delegate_enable_rule(rcn, False)
+            except Exception as ex:
+                _logger.warning("Failed to deactivate companion rule '%s' for plugin '%s': %s", rcn, plugin_name, ex)
+
     def start_plugins(self):
-        """Starts all loaded plugins."""
+        """Starts all loaded plugins and activates their companion voice rules."""
+        has_companion_rules = False
         for name, plugin in list(self._plugins.items()):
             try:
                 plugin.start()
+                if self._plugin_rules.get(name):
+                    has_companion_rules = True
+                    self._activate_plugin_rules(name, refresh_activator=False)
                 _logger.info("Plugin '%s' started.", name)
             except Exception as ex:
                 printer.out("Caster PluginManager: Failed to start plugin '{}': {}".format(name, ex))
                 _logger.exception("Error starting plugin '%s':", name)
 
+        if has_companion_rules:
+            gm = self._get_grammar_manager()
+            if gm and hasattr(gm, "refresh_activation_grammars"):
+                try:
+                    gm.refresh_activation_grammars()
+                except Exception as ex:
+                    _logger.warning("Failed to refresh activation grammars after plugin startup: %s", ex)
+
     def stop_plugins(self):
-        """Gracefully stops all running plugins in reverse order."""
+        """Gracefully stops all running plugins in reverse order and unloads their companion rules."""
         for name in reversed(list(self._plugins.keys())):
             plugin = self._plugins[name]
             try:
+                self._deactivate_plugin_rules(name)
                 if plugin.is_running:
                     plugin.stop()
                     _logger.info("Plugin '%s' stopped.", name)
@@ -308,6 +397,7 @@ class PluginManager(object):
                 hud_support.stop_hud()
 
             plugin.start()
+            self._activate_plugin_rules(name, refresh_activator=True)
             _logger.info("Plugin '%s' dynamically started.", name)
             return True, "Plugin '{}' loaded and started successfully.".format(name)
         except Exception as ex:
@@ -321,9 +411,11 @@ class PluginManager(object):
             return False, "Plugin '{}' is not currently loaded.".format(name)
 
         try:
+            self._deactivate_plugin_rules(name)
             if plugin.is_running:
                 plugin.stop()
             self._plugins.pop(name, None)
+            self._plugin_rules.pop(name, None)
             if name in self._enabled_names:
                 self._enabled_names.remove(name)
 
@@ -337,6 +429,7 @@ class PluginManager(object):
         """Stops all running plugins, refreshes settings, and reloads all enabled plugins."""
         self.stop_plugins()
         self._plugins.clear()
+        self._plugin_rules.clear()
         try:
             from castervoice.lib import settings
             self._settings = settings.SETTINGS

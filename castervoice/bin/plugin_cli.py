@@ -27,6 +27,7 @@ from castervoice.lib.ctrl.mgr.plugin_support import (
     get_configured_registry_source,
     get_user_plugins_dir,
     install_plugin_package,
+    is_plugin_entry,
     load_settings_toml,
     set_plugin_enabled,
 )
@@ -48,19 +49,17 @@ def cmd_list(args):
     installed = {}
     if builtin_dir.is_dir():
         for entry in builtin_dir.iterdir():
-            if entry.name.startswith((".", "_")):
+            if not is_plugin_entry(entry):
                 continue
-            if entry.is_dir() or entry.suffix == ".py":
-                name = entry.stem if entry.is_file() else entry.name
-                installed[name] = {"scope": "built-in", "path": str(entry)}
+            name = entry.stem if entry.is_file() else entry.name
+            installed[name] = {"scope": "built-in", "path": str(entry)}
 
     if user_dir.is_dir():
         for entry in user_dir.iterdir():
-            if entry.name.startswith((".", "_")):
+            if not is_plugin_entry(entry):
                 continue
-            if entry.is_dir() or entry.suffix == ".py":
-                name = entry.stem if entry.is_file() else entry.name
-                installed[name] = {"scope": "user-space", "path": str(entry)}
+            name = entry.stem if entry.is_file() else entry.name
+            installed[name] = {"scope": "user-space", "path": str(entry)}
 
     print("\nInstalled Caster Plugins:")
     print("-" * 75)

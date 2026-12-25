@@ -45,6 +45,23 @@ class TestContentRequestGenerator(TestCase):
                                                  "  return ZHook"]]
         self._do_assertions(ContentType.GET_HOOK, "some_hook")
 
+    def test_excludes_plugins_directories(self):
+        self.crg._walk.side_effect = [[
+            ("/user/caster_user_content", ["rules", "plugins"], []),
+            ("/user/caster_user_content/plugins/plugin_manager", [], ["rules.py"]),
+            ("/user/caster_user_content/rules/global", [], ["user_rule.py"]),
+        ]]
+        self.crg._get_file_lines.side_effect = [[
+            "class UserRule(MappingRule):",
+            "  mapping={}",
+            "def get_rule():",
+            "  return UserRule, RuleDetails(name='user')",
+        ]]
+        results = self.crg.get_all_content_modules("/user")
+        self.assertEqual(1, len(results))
+        self.assertEqual("user_rule", results[0].module_name)
+        self.assertEqual("UserRule", results[0].content_class_name)
+
     def _do_assertions(self, content_type, module_name, class_name=None):
         results = self.crg.get_all_content_modules("test_dir")
         self.assertEqual(1, len(results))

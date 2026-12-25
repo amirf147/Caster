@@ -10,9 +10,15 @@ class ContentRequestGenerator(object):
     Generates a set of requests from a path.
     """
 
+    _EXCLUDED_DIR_NAMES = frozenset(["plugins", "__pycache__", ".git"])
+
     def get_all_content_modules(self, directory):
         relevant_modules = []
         for dirpath, dirnames, filenames in self._walk(directory):
+            dirnames[:] = [d for d in dirnames if d not in self._EXCLUDED_DIR_NAMES]
+            path_parts = set(os.path.normpath(dirpath).split(os.sep))
+            if path_parts & self._EXCLUDED_DIR_NAMES:
+                continue
             for filename in filenames:
                 file_path = dirpath + os.sep + filename
                 content_type, content_class_name = self._scan_file(file_path)

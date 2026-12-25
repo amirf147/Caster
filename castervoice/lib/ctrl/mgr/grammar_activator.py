@@ -45,13 +45,13 @@ class GrammarActivator(object):
             return managed_rule.get_details().name
         raise NoPronunciationError(managed_rule.get_rule_class_name())
 
-    def construct_activation_rule(self):
+    def construct_activation_rule(self, force=False):
         """
-        Construct new rule and for activation.
-        Should be called once only, after initial content loading.
-        Rule reloading does not watch for new files, so no need to ever call this again.
+        Construct new rule for activation.
+        Should be called after initial content loading, or with force=True when
+        rules are registered dynamically post-startup (such as plugin companion rules).
         """
-        if self._activation_rule_class is not None:
+        if self._activation_rule_class is not None and not force:
             return None
 
         _mapping = {}
