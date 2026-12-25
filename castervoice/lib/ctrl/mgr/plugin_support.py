@@ -22,7 +22,7 @@ from castervoice.lib import printer
 from castervoice.lib.ctrl.mgr.plugin_manager import get_plugin_manager
 
 DEFAULT_REGISTRY_URL = (
-    "https://raw.githubusercontent.com/amirf147/caster-plugins/master/manifest.json"
+    "https://raw.githubusercontent.com/amirf147/caster-plugins/main/manifest.json"
 )
 
 
