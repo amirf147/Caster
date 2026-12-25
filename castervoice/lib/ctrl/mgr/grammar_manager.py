@@ -360,6 +360,72 @@ class GrammarManager(object):
             self.register_rule(rc, d)
             self._change_rule_enabled(rc.__name__, True)
 
+    def enable_rule(self, class_name, enabled, persist=False):
+        """
+        Public API to activate or deactivate a registered rule.
+
+        :param class_name: str
+        :param enabled: bool
+        :param persist: bool - when True, persists the state change to rules.toml
+            and toggles companion rules.
+        :return: bool indicating whether the rule was found and processed.
+        """
+        if class_name not in self._managed_rules:
+            return False
+
+        if persist:
+            self._change_rule_enabled(class_name, enabled)
+            return True
+
+        managed_rule = self._managed_rules[class_name]
+        is_non_ccr = managed_rule.get_details().declared_ccrtype is None
+        if not enabled and is_non_ccr and not self.is_rule_loaded(class_name):
+            return True
+
+        self._delegate_enable_rule(class_name, enabled)
+        self._hooks_runner.execute(RuleActivationEvent(class_name, enabled))
+        return True
+
+    def is_rule_loaded(self, class_name):
+        """
+        Returns True if the given rule class name is currently loaded in the
+        grammar container.
+        """
+        non_ccr = getattr(self._grammars_container, "_non_ccr_grammars", None)
+        if non_ccr is None:
+            non_ccr = getattr(self._grammars_container, "non_ccr", None)
+        if isinstance(non_ccr, dict) and class_name in non_ccr:
+            return True
+
+        ccr = getattr(self._grammars_container, "_ccr_grammars", None)
+        if ccr is None:
+            ccr = getattr(self._grammars_container, "ccr", None)
+        if ccr:
+            for grammar in ccr:
+                for rule in getattr(grammar, "rules", []):
+                    if rule.__class__.__name__ == class_name:
+                        return True
+        return False
+
+    def is_rule_allowed(self, class_name):
+        """
+        Checks whether a rule is allowed by RulesConfig whitelist settings.
+        """
+        if self._config is not None and hasattr(self._config, "load_is_allowed"):
+            return bool(self._config.load_is_allowed(class_name))
+        return True
+
+    def refresh_activation_grammars(self):
+        """
+        Rebuilds and reloads GrammarActivatorRule so rules registered after initial
+        startup (such as plugin companion rules) become controllable via voice.
+        """
+        activation_rule = self._activator.construct_activation_rule(force=True)
+        if activation_rule is not None and len(activation_rule[0].mapping) > 0:
+            rc, details = activation_rule
+            self.register_rule(rc, details)
+            self._delegate_enable_rule(rc.__name__, True)
+
     def set_ccr_active(self, active):
         self._ccr_toggle.set_active(active)
         if not self._ccr_toggle.is_active():

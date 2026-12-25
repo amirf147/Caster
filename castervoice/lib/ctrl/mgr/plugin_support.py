@@ -223,6 +223,17 @@ def install_plugin_package(plugin_name, registry_url=None, source_path=None, for
     return True, f"Plugin '{plugin_name}' installed and enabled successfully."
 
 
+def is_plugin_entry(entry):
+    """Returns True if a filesystem entry represents a discoverable plugin (not shared helpers like 'common')."""
+    if entry.name.startswith((".", "_")):
+        return False
+    if entry.is_file():
+        return entry.suffix == ".py"
+    if entry.is_dir():
+        return (entry / "metadata.toml").is_file() or (entry / "plugin.py").is_file()
+    return False
+
+
 def _print(msg):
     print(msg)
     printer.out(msg)
@@ -239,15 +250,14 @@ def list_plugins():
 
     if user_dir.is_dir():
         for entry in sorted(user_dir.iterdir()):
-            if entry.name.startswith((".", "_")):
+            if not is_plugin_entry(entry):
                 continue
-            if entry.is_dir() or entry.suffix == ".py":
-                name = entry.stem if entry.is_file() else entry.name
-                val = plugins_cfg.get(name, False)
-                is_enabled = bool(val.get("enabled", False)) if isinstance(val, dict) else bool(val)
-                is_running = pm.get_plugin(name) is not None and pm.get_plugin(name).is_running
-                status = "running" if is_running else ("enabled" if is_enabled else "disabled")
-                installed.append((name, status))
+            name = entry.stem if entry.is_file() else entry.name
+            val = plugins_cfg.get(name, False)
+            is_enabled = bool(val.get("enabled", False)) if isinstance(val, dict) else bool(val)
+            is_running = pm.get_plugin(name) is not None and pm.get_plugin(name).is_running
+            status = "running" if is_running else ("enabled" if is_enabled else "disabled")
+            installed.append((name, status))
 
     reg_source = get_configured_registry_source()
     reg = fetch_registry(reg_source)
@@ -378,13 +388,12 @@ def get_plugin_choices():
     for p_dir in search_dirs:
         try:
             for entry in p_dir.iterdir():
-                if entry.name.startswith((".", "_")):
+                if not is_plugin_entry(entry):
                     continue
-                if entry.is_dir() or entry.suffix == ".py":
-                    name = entry.stem if entry.is_file() else entry.name
-                    _add_choice(name, name)
-                    _add_choice(name.replace("_", " "), name)
-                    _add_choice(name.replace("-", " "), name)
+                name = entry.stem if entry.is_file() else entry.name
+                _add_choice(name, name)
+                _add_choice(name.replace("_", " "), name)
+                _add_choice(name.replace("-", " "), name)
         except Exception:
             pass
 

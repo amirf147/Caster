@@ -300,3 +300,39 @@ class TestGrammarManager(SettingsEnabledTestCase):
 
         # simulate a spoken "enable" command from the GrammarActivator:
         self._gm._change_rule_enabled("Python", False)
+
+    def test_post_startup_companion_rule_enable_and_activator_refresh(self):
+        from dragonfly import Function, MappingRule
+        from castervoice.lib import utilities
+        from castervoice.lib.ctrl.mgr.rule_details import RuleDetails
+        from castervoice.lib.ctrl.mgr.rules_config import RulesConfig
+        from castervoice.rules.core.alphabet_rules import alphabet
+
+        self._setup_rules_config_file(loadable_true=["Alphabet"], enabled=["Alphabet"])
+        self._initialize(FullContentSet([alphabet.get_rule()], [], []))
+
+        class CompanionPluginRule(MappingRule):
+            mapping = {"companion ping": Function(lambda: None)}
+
+        details = RuleDetails(name="companion plugin", watch_exclusion=True)
+        self._gm.register_rule(CompanionPluginRule, details)
+        self.assertFalse(self._gm.is_rule_loaded("CompanionPluginRule"))
+
+        # Enable without persisting to rules.toml
+        self.assertTrue(self._gm.enable_rule("CompanionPluginRule", True, persist=False))
+        self.assertTrue(self._gm.is_rule_loaded("CompanionPluginRule"))
+
+        config = utilities.load_toml_file(TestGrammarManager._MOCK_PATH_RULES_CONFIG)
+        self.assertNotIn("CompanionPluginRule", config[RulesConfig._ENABLED_ORDERED])
+
+        # Refresh activation grammar and confirm voice toggle commands exist
+        self._gm.refresh_activation_grammars()
+        act_grammar = self._gm._grammars_container.non_ccr["GrammarActivatorRule"]
+        act_mapping = act_grammar.rules[0]._mapping
+        self.assertIn("enable companion plugin", act_mapping)
+        self.assertIn("disable companion plugin", act_mapping)
+
+        # Disable and verify unloaded cleanly (and idempotent on second disable)
+        self.assertTrue(self._gm.enable_rule("CompanionPluginRule", False, persist=False))
+        self.assertFalse(self._gm.is_rule_loaded("CompanionPluginRule"))
+        self.assertTrue(self._gm.enable_rule("CompanionPluginRule", False, persist=False))
