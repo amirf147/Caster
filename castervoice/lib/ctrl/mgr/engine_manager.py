@@ -42,6 +42,7 @@ class EngineModesManager(object):
     def add_mic_listener(self, listener):
         """
         Registers a callable listener(mode: str) invoked after valid microphone mode updates.
+        Callbacks execute synchronously on the caller thread and should avoid blocking I/O.
         """
         if not callable(listener):
             raise TypeError("Mic listener must be callable")
