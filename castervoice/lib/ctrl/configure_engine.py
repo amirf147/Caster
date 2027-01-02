@@ -54,6 +54,9 @@ class EngineConfigLate:
         self.engine = get_current_engine().name
         self.sync_timer = None
         self.sleep_timer = None
+        self._sleep_timeout = None
+        self._last_activity_time = None
+        self._was_mic_on = False
         Observer().register()
 
 
@@ -74,26 +77,39 @@ class EngineConfigLate:
         # A timer to change microphone state to "sleep" after X amount of seconds after last successful recognition
         if self.sleep_timer is None and settings.SETTINGS["engine"][
                 "mic_sleep_timer_on"] == True:
+            self._sleep_timeout = int(settings.SETTINGS["engine"]["mic_sleep_timer"])
+            self._last_activity_time = time.monotonic()
+            self._was_mic_on = self._engine_modes_manager.get_mic_mode() == "on"
+            check_interval = max(1, min(self._sleep_timeout, 5))
             self.sleep_timer = get_current_engine().create_timer(
                 callback=self._sleep_timer,
-                interval=int(settings.SETTINGS["engine"]["mic_sleep_timer"]))
+                interval=check_interval)
             self.sleep_timer.start()
             register_recognition_callback(function=self._reset_sleep_timer)
 
     def _sleep_timer(self):
         """
-        Puts microphone to sleep if "on" via sleep_timer callback every x seconds
+        Puts microphone to sleep if "on" after mic_sleep_timer seconds of inactivity.
         """
-        if self._engine_modes_manager.get_mic_mode() == "on":
+        is_on = self._engine_modes_manager.get_mic_mode() == "on"
+        if not is_on:
+            self._was_mic_on = False
+            return
+        now = time.monotonic()
+        if not self._was_mic_on:
+            # Mic transitioned back to "on" externally (e.g., GUI or hotkey); start a fresh window.
+            self._was_mic_on = True
+            self._last_activity_time = now
+            return
+        if (now - self._last_activity_time) >= self._sleep_timeout:
+            self._was_mic_on = False
             self._engine_modes_manager.set_mic_mode("sleeping")
 
     def _reset_sleep_timer(self, words=None):
         """
-        A register_recognition_callback to reset the timer for sleep_timer based on last successful recognition
+        A register_recognition_callback to reset the inactivity deadline for sleep_timer.
         """
-        self.sleep_timer.stop()
-        time.sleep(0.15)
-        self.sleep_timer.start()
+        self._last_activity_time = time.monotonic()
 
     def _set_default_mic_mode(self):
         """
